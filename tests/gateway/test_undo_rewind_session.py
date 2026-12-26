@@ -46,6 +46,32 @@ def test_rewind_default_one_turn(store):
     assert [m["role"] for m in active] == ["user", "assistant", "user", "assistant"]
 
 
+@pytest.mark.parametrize("note", [
+    "[The user sent a video attachment: 'clip.mp4'. It is saved at: /home/user/.hermes/cache/videos/clip.mp4. Its content is not inlined here.]",
+    "[The user sent a document: 'paper.pdf'. It is saved at: /home/user/.hermes/cache/documents/paper.pdf. Its text is not inlined here.]",
+    "\"spoken words\"\n[User sent audio: /home/user/.hermes/cache/audio/voice.wav]",
+    "[The user attached an image with this message. It is saved at: /home/user/.hermes/cache/images/steer.jpg. Its content is not inlined here: look at it yourself.]",
+    "[The user sent a video attachment: 'missing.mp4'. File unavailable in this sandbox.]\n\n"
+    "[The user sent a video attachment: 'clip.mp4'. It is saved at: /home/user/.hermes/cache/videos/clip.mp4. Its content is not inlined here.]",
+])
+def test_undo_preview_hides_generated_attachment_paths_but_keeps_user_text(note):
+    from gateway.slash_commands_session import _undo_preview_text
+
+    preview = _undo_preview_text(f"{note}\n\nPlease review this. I mentioned /tmp/example.txt.")
+
+    assert "/home/user/.hermes" not in preview
+    assert "Please review this." in preview
+    assert "/tmp/example.txt" in preview
+
+
+def test_undo_preview_without_caption_uses_attachment_placeholder():
+    from gateway.slash_commands_session import _undo_preview_text
+
+    preview = _undo_preview_text("[The user sent a voice message: /home/user/.hermes/cache/audio/voice.wav]")
+
+    assert preview == "[attachment]"
+
+
 def test_rewind_n_turns(store):
     sid = _seed(store, "gw-2")
     res = store.rewind_session(sid, 2)

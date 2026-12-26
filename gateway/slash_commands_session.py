@@ -12,6 +12,7 @@ import dataclasses
 import json
 import logging
 import os
+import re
 import shlex
 from typing import Any, Literal, Optional, Union
 
@@ -40,6 +41,30 @@ _RESET_CLEANUP_TIMEOUT_S = 30.0
 # chat_type values whose session key is per-user (DM-like). A blank chat_type is NOT here: it could
 # be either scope, so ownership proofs require both the DM and the non-DM reading to hold.
 _DM_CHAT_TYPES = {"dm", "direct", "private"}
+
+_UNDO_PREVIEW_ATTACHMENT_NOTES = (
+    re.compile(r"^\[The user sent (?:an audio file attachment|a video attachment): .*\](?:\r?\n)*[ \t]*"),
+    re.compile(r"^\[The user sent (?:a )?(?:text )?document: .*\](?:\r?\n)*[ \t]*"),
+    re.compile(r"^\[The user sent a voice message: .*\](?:\r?\n)*[ \t]*"),
+    re.compile(r"^\[voice message could not be transcribed automatically; the audio is .*\](?:\r?\n)*[ \t]*"),
+    re.compile(r"^\[The user attached an image with this message\. It is saved at: .*\](?:\r?\n)*[ \t]*"),
+)
+_UNDO_PREVIEW_AUDIO_PATH = re.compile(r"(?m)^\[User sent audio: .*\](?:\r?\n)*[ \t]*")
+
+
+def _undo_preview_text(target_text: str) -> str:
+    """Remove generated attachment-path notes from the user-facing preview, not replay text."""
+    preview = target_text
+    while True:
+        for note in _UNDO_PREVIEW_ATTACHMENT_NOTES:
+            match = note.match(preview)
+            if match:
+                preview = preview[match.end():]
+                break
+        else:
+            break
+    preview = _UNDO_PREVIEW_AUDIO_PATH.sub("", preview).lstrip()
+    return preview or "[attachment]"
 
 _BRANCH_COPIED_FIELDS = ("content", "tool_calls", "tool_call_id", "finish_reason", "reasoning",
                          "reasoning_content", "reasoning_details", "codex_reasoning_items",
@@ -839,7 +864,8 @@ class GatewaySessionCommandsMixin:
         except Exception as e:
             logger.debug("undo: cached-agent eviction skipped: %s", e)
         target_text = result["target_text"]
-        preview = target_text[:200] + "..." if len(target_text) > 200 else target_text
+        preview_text = _undo_preview_text(target_text)
+        preview = preview_text[:200] + "..." if len(preview_text) > 200 else preview_text
         reply = t("gateway.undo.removed", turns=result["turns_undone"],
                   count=result["rewound_count"], preview=preview)
         if (mgr := self._checkpoint_manager(source)) is not None:
