@@ -1,5 +1,24 @@
 """Job-level visibility for a recovered, acknowledged worker death."""
 
+import subprocess
+
+
+def external_worker_was_oom_killed(unit: str) -> bool:
+    """Return whether systemd retained an OOM verdict for this worker scope."""
+    try:
+        journal = subprocess.run(
+            ["journalctl", "--user", f"--unit={unit}", "--no-pager", "--output=cat"],
+            capture_output=True,
+            text=True,
+            timeout=2,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return "Failed with result 'oom-kill'" in journal.stdout or (
+        "killed by the OOM killer" in journal.stdout
+    )
+
 
 def record_unknown_worker_outcome(
     job: dict, *, error=None, adapters=None, loop=None
@@ -45,7 +64,7 @@ def record_unknown_worker_outcome(
     return True
 
 
-def external_worker_exited_reason(returncode: int | None) -> str:
+def external_worker_exited_reason(returncode: int | None, *, oom_killed: bool = False) -> str:
     """Cause for an attempt whose restart-safe worker this process watched exit.
 
     The generic dead-owner sweep can only say the owner vanished, so it names a
@@ -54,6 +73,12 @@ def external_worker_exited_reason(returncode: int | None) -> str:
     The run is still ``unknown`` rather than ``failed`` (whether side effects ran is
     still unknown); only the cause becomes truthful (#128509).
     """
+    if oom_killed:
+        return (
+            "Restart-safe cron worker was killed by the cgroup OOM killer after adopting this "
+            "execution, without writing a durable terminal state; whether side effects ran "
+            "is unknown."
+        )
     return (
         f"Restart-safe cron worker exited with status {returncode} after adopting this "
         "execution, without writing a durable terminal state; whether side effects ran "

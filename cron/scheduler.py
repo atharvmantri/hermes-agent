@@ -3314,6 +3314,7 @@ def _wait_for_external_cron_worker_body(
     process: subprocess.Popen,
     *,
     execution_id: str,
+    job_id: Optional[str] = None,
     stderr_path: Optional[Path] = None,
 ) -> bool:
     """Preserve ``run_one_job``'s synchronous contract after handoff.
@@ -3366,7 +3367,13 @@ def _wait_for_external_cron_worker_body(
         # retires the claim and reports the uncertain run.
         from cron.scheduler_worker_failure import external_worker_exited_reason
 
-        reason = external_worker_exited_reason(returncode)
+        oom_killed = False
+        if returncode is not None and returncode < 0 and job_id is not None:
+            unit = f"hermes-worker-cron-{job_id}-exec-{execution_id}.scope"
+            from cron.scheduler_worker_failure import external_worker_was_oom_killed
+
+            oom_killed = external_worker_was_oom_killed(unit)
+        reason = external_worker_exited_reason(returncode, oom_killed=oom_killed)
         if not terminalize_dead_owner(execution_id, reason=reason):
             recover_interrupted_executions()
             # A concurrent sweep may have won the unknown transition. Still
@@ -3393,7 +3400,7 @@ def _wait_for_external_cron_worker(
 
     try:
         return _wait_for_external_cron_worker_body(
-            process, execution_id=execution_id, stderr_path=stderr_path
+            process, execution_id=execution_id, job_id=job_id, stderr_path=stderr_path
         )
     except WorkerNeverAdoptedError:
         raise  # nothing ran: the dispatcher still owns the failure report
